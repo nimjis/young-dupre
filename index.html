@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>부착력과 접촉각 시뮬레이션 (분자 운동 포함)</title>
+    <style>
+        body {
+            font-family: 'Malgun Gothic', sans-serif;
+            background-color: #f4f7f6;
+            color: #333;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            text-align: center;
+            width: 650px;
+        }
+        h2 { margin-top: 0; color: #2c3e50; }
+        .controls {
+            margin: 20px 0;
+            padding: 15px;
+            background-color: #eef2f3;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .control-group {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        select, input[type="range"] {
+            padding: 5px;
+            font-size: 15px;
+        }
+        .metrics {
+            display: flex;
+            justify-content: space-around;
+            margin: 20px 0;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        .metric-box {
+            padding: 10px 20px;
+            background-color: #dceefb;
+            border-radius: 8px;
+            color: #0d47a1;
+        }
+        canvas {
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            background-color: #fafafa;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>물 분자 상호작용 및 동적 모델링</h2>
+    
+    <div class="controls">
+        <div class="control-group">
+            <label for="material"><strong>1. 표면 사례 선택:</strong></label>
+            <select id="material">
+                <option value="xylem_flat">식물의 물관벽 표면 (평면: 퍼짐)</option>
+                <option value="pfas_flat">기능성 의류 표면 (평면: 뭉침)</option>
+                <option value="tube">식물의 물관 내부 (원기둥: 모세관 현상)</option>
+            </select>
+        </div>
+        <div class="control-group">
+            <label for="volume"><strong>2. 물(분자) 양 조절:</strong></label>
+            <input type="range" id="volume" min="10" max="100" value="50">
+        </div>
+    </div>
+
+    <div class="metrics">
+        <div class="metric-box">접촉각 (θ): <span id="theta_val"></span></div>
+        <div class="metric-box">부착력 (W_A): <span id="wa_val"></span></div>
+    </div>
+
+    <canvas id="canvas" width="550" height="300"></canvas>
+    <p style="font-size: 13px; color: #666; margin-top: 10px;">
+        * 하얀색 점들은 무작위로 운동(Brownian motion)하는 물 분자를 나타냅니다.
+    </p>
+</div>
+
+<script>
+    const select = document.getElementById('material');
+    const slider = document.getElementById('volume');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    
+    const gamma = 72.0; 
+    let time = 0; 
+    const cx = canvas.width / 2;
+    const baseY = 250;
+
+    // 물 분자(입자) 객체 배열 생성
+    const particles = Array.from({ length: 400 }, () => ({
+        x: cx - 150 + Math.random() * 300,
+        y: baseY - 200 + Math.random() * 200,
+        vx: (Math.random() - 0.5) * 2,
+        vy: (Math.random() - 0.5) * 2,
+        r: Math.random() * 1.5 + 0.8 // 분자 크기
+    }));
+
+    function renderLoop() {
+        time += 0.05; 
+        const mode = select.value;
+        const isTube = mode === 'tube';
+        const isXylem = mode === 'xylem_flat' || isTube;
+        const volume = parseInt(slider.value);
+        
+        // 접촉각 및 부착력 계산
+        const theta_deg = isXylem ? 35 : 135; 
+        const theta_rad = theta_deg * Math.PI / 180;
+        const W_A = gamma * (1 + Math.cos(theta_rad));
+
+        document.getElementById('theta_val').innerText = theta_deg + '°';
+        document.getElementById('wa_val').innerText = W_A.toFixed(1) + ' mN/m';
+
+        // 캔버스 지우기
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // --- 물 분자(입자) 위치 업데이트 로직 ---
+        particles.forEach(p => {
+            // 기본 브라운 운동 (불규칙한 진동)
+            p.vx += (Math.random() - 0.5) * 0.8;
+            p.vy += (Math.random() - 0.5) * 0.8;
+
+            if (isTube) {
+                p.vy -= 0.35; // 원기둥(물관) 내부에서는 위로 끌려 올라가는 응집력 작용
+                if (p.x < cx - 75) p.x = cx + 75;
+                if (p.x > cx + 75) p.x = cx - 75;
+                if (p.y < baseY - 200) p.y = baseY; // 위로 끝까지 가면 아래에서 다시 등장
+            } else {
+                // 평면 표면에서는 중앙 부근으로 맴돌게 설정
+                if (p.x < cx - 150) p.x = cx + 150;
+                if (p.x > cx + 150) p.x = cx - 150;
+                if (p.y < baseY - 150) p.y = baseY;
+                if (p.y > baseY) p.y = baseY - 150;
+            }
+
+            p.vx *= 0.85; // 마찰력 (속도 안정화)
+            p.vy *= 0.85;
+            p.x += p.vx;
+            p.y += p.vy;
+        });
+
+        // 렌더링 상태 저장
+        ctx.save();
+
+        // 1. 물방울 또는 물기둥의 경로(Path) 정의
+        ctx.beginPath();
+        if (isTube) {
+            // --- 원기둥 (모세관 현상) 형태 정의 ---
+            const H = volume * 1.8 + 20; // 물기둥 높이
+            const topY = baseY - H;
+            ctx.moveTo(cx - 70, baseY);
+            ctx.lineTo(cx - 70, topY);
+            // 메니스커스(오목한 표면) 곡선
+            ctx.quadraticCurveTo(cx, topY + 45, cx + 70, topY);
+            ctx.lineTo(cx + 70, baseY);
+        } else {
+            // --- 평면 위 물방울 형태 (오류 완벽 수정) ---
+            const targetArea = volume * 90; 
+            const geometricFactor = theta_rad - 0.5 * Math.sin(2 * theta_rad);
+            const baseR = Math.sqrt(targetArea / geometricFactor);
+            const wobble = Math.sin(time * 2.5) * 0.5; // 미세한 찰랑거림
+            const R = baseR + wobble;
+            const cy = baseY + R * Math.cos(theta_rad);
+
+            // 캔버스는 y축이 아래로 증가하므로, 각도를 직관과 맞게 보정
+            const startAngle = -Math.PI/2 + theta_rad; 
+            const endAngle = -Math.PI/2 - theta_rad; 
+            ctx.arc(cx, cy, R, startAngle, endAngle, true); // true = 반시계 방향
+        }
+        ctx.closePath();
+
+        // 2. 액체 그라데이션 채색
+        ctx.fillStyle = isTube ? 'rgba(41, 128, 185, 0.8)' : 'rgba(52, 152, 219, 0.85)';
+        ctx.fill();
+
+        // 3. ✨ 클리핑(Clipping) 기술 적용: 이 이후로 그리는 모든 것은 물의 형태 안에서만 보임
+        ctx.clip();
+
+        // 4. 운동하는 물 분자 그리기 (클리핑 덕분에 물 밖으로 삐져나가지 않음)
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.7)'; // 하얀 분자
+        ctx.beginPath();
+        particles.forEach(p => {
+            ctx.moveTo(p.x, p.y);
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        });
+        ctx.fill();
+
+        // 클리핑 해제 및 원래 상태 복원
+        ctx.restore();
+
+        // 5. 배경 및 환경 그리기 (물 뒤나 겉에 위치해야 하는 요소들)
+        if (isTube) {
+            // 원기둥 벽면 그리기
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = '#8B5A2B'; // 목질화된 물관벽 색상
+            ctx.beginPath();
+            ctx.moveTo(cx - 73, baseY - 200); ctx.lineTo(cx - 73, baseY);
+            ctx.moveTo(cx + 73, baseY - 200); ctx.lineTo(cx + 73, baseY);
+            ctx.stroke();
+            
+            // 유리관/물관의 빛 반사 하이라이트
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+            ctx.fillRect(cx - 60, baseY - 200, 20, 200);
+        } else {
+            // 평면 바닥 그리기
+            ctx.fillStyle = mode === 'xylem_flat' ? '#8B5A2B' : '#7f8c8d'; 
+            ctx.fillRect(50, baseY, 450, 20);
+        }
+
+        // 라벨 텍스트
+        ctx.fillStyle = '#2c3e50';
+        ctx.font = '16px Arial';
+        ctx.textAlign = 'center';
+        let labelText = '';
+        if (mode === 'xylem_flat') labelText = '[ 친수성 표면: 넓게 퍼지며 운동하는 분자 ]';
+        if (mode === 'pfas_flat') labelText = '[ 소수성 표면: 둥글게 뭉쳐서 운동하는 분자 ]';
+        if (mode === 'tube') labelText = '[ 식물의 물관: 강한 부착력과 응집력으로 상승하는 분자 ]';
+        ctx.fillText(labelText, cx, baseY + 40);
+
+        requestAnimationFrame(renderLoop);
+    }
+
+    renderLoop();
+</script>
+
+</body>
+</html>
